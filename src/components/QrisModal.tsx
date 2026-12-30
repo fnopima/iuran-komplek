@@ -18,7 +18,7 @@ export const QrisModal: React.FC<QrisModalProps> = ({
 
   const nmid = 'ID1026631092354';
   const merchantName = 'PAGUYUBAN GRIYA ANDARA';
-  const qrisImagePath = '/qris-paguyuban-andara.jpg';
+  const qrisImagePath = '/assets/aistudio/QRIS_Andara_terbaru_c53a35d0.jpeg';
 
   const handleCopyNmid = async () => {
     try {
@@ -109,7 +109,7 @@ export const QrisModal: React.FC<QrisModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <a
               href={qrisImagePath}
-              download="QRIS-Paguyuban-Griya-Andara.jpg"
+              download="QRIS-Paguyuban-Griya-Andara.jpeg"
               className="w-full inline-flex items-center justify-center space-x-2 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white font-semibold py-2.5 px-4 rounded-xl text-xs shadow-xs transition"
             >
               <Download className="w-4 h-4" />

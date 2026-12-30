@@ -1,13 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   WalletCards,
   Plus,
   ArrowDownRight,
   Trash2,
-  Calendar,
-  AlertCircle,
   X,
   Tag,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { addExpense, deleteExpense } from '../lib/database';
 import type { Expense, UserRole, AppSettings } from '../types';
@@ -43,12 +43,37 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 20;
+
+  // Reset to page 1 when category filter changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCategory]);
 
   const totalExpense = expenses.reduce((acc, curr) => acc + curr.amount, 0);
 
-  const filteredExpenses = expenses
-    .filter((e) => (selectedCategory === 'all' ? true : e.category === selectedCategory))
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  // Filter and sort newest first (tie-break same date by newest id/timestamp)
+  const sortedExpenses = useMemo(() => {
+    return expenses
+      .filter((e) => (selectedCategory === 'all' ? true : e.category === selectedCategory))
+      .sort((a, b) => {
+        const timeA = new Date(a.date || 0).getTime();
+        const timeB = new Date(b.date || 0).getTime();
+        const safeA = Number.isNaN(timeA) ? 0 : timeA;
+        const safeB = Number.isNaN(timeB) ? 0 : timeB;
+        if (safeB !== safeA) return safeB - safeA;
+        return (b.id || '').localeCompare(a.id || '');
+      });
+  }, [expenses, selectedCategory]);
+
+  // Pagination: limit max 20 transactions per page
+  const totalItems = sortedExpenses.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const activePage = Math.min(currentPage, totalPages);
+  const startIndex = (activePage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, totalItems);
+  const paginatedExpenses = sortedExpenses.slice(startIndex, endIndex);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -157,64 +182,136 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
       {/* Expenses Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {filteredExpenses.length === 0 ? (
+        {sortedExpenses.length === 0 ? (
           <div className="py-12 text-center text-slate-400">
             <WalletCards className="w-10 h-10 mx-auto mb-2 text-slate-300" />
             <p className="text-xs font-semibold text-slate-600">Belum ada catatan pengeluaran</p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
-            {filteredExpenses.map((expense) => (
-              <div
-                key={expense.id}
-                className="p-4 sm:p-5 hover:bg-slate-50/60 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="flex items-start space-x-3.5">
-                  <div className="p-2.5 rounded-xl bg-rose-50 text-rose-600 flex-shrink-0 mt-0.5">
-                    <Tag className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900">{expense.title}</h4>
-                    <div className="flex items-center space-x-2 text-xs text-slate-500 mt-1 flex-wrap">
-                      <span className="font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded">
-                        {expense.category}
-                      </span>
-                      <span>•</span>
-                      <span>{formatDateIndo(expense.date)}</span>
-                      {expense.recipient && (
-                        <>
-                          <span>•</span>
-                          <span>Penerima: {expense.recipient}</span>
-                        </>
+          <>
+            <div className="divide-y divide-slate-100">
+              {paginatedExpenses.map((expense) => (
+                <div
+                  key={expense.id}
+                  className="p-4 sm:p-5 hover:bg-slate-50/60 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start space-x-3.5">
+                    <div className="p-2.5 rounded-xl bg-rose-50 text-rose-600 flex-shrink-0 mt-0.5">
+                      <Tag className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">{expense.title}</h4>
+                      <div className="flex items-center space-x-2 text-xs text-slate-500 mt-1 flex-wrap">
+                        <span className="font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded">
+                          {expense.category}
+                        </span>
+                        <span>•</span>
+                        <span>{formatDateIndo(expense.date)}</span>
+                        {expense.recipient && (
+                          <>
+                            <span>•</span>
+                            <span>Penerima: {expense.recipient}</span>
+                          </>
+                        )}
+                      </div>
+                      {expense.notes && (
+                        <p className="text-[11px] text-slate-500 italic mt-1">{expense.notes}</p>
                       )}
                     </div>
-                    {expense.notes && (
-                      <p className="text-[11px] text-slate-500 italic mt-1">{expense.notes}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between sm:justify-end space-x-3">
+                    <div className="sm:text-right">
+                      <p className="text-base font-extrabold text-rose-600">
+                        -{formatRupiah(expense.amount)}
+                      </p>
+                      <p className="text-[10px] text-slate-400">Kas Keluar</p>
+                    </div>
+
+                    {userRole === 'admin' && (
+                      <button
+                        onClick={() => handleDelete(expense.id, expense.title)}
+                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                        title="Hapus Pengeluaran"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     )}
                   </div>
                 </div>
+              ))}
+            </div>
 
-                <div className="flex items-center justify-between sm:justify-end space-x-3">
-                  <div className="sm:text-right">
-                    <p className="text-base font-extrabold text-rose-600">
-                      -{formatRupiah(expense.amount)}
-                    </p>
-                    <p className="text-[10px] text-slate-400">Kas Keluar</p>
-                  </div>
-
-                  {userRole === 'admin' && (
-                    <button
-                      onClick={() => handleDelete(expense.id, expense.title)}
-                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                      title="Hapus Pengeluaran"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+            {/* Pagination Controls Bar (Max 20 Per Page) */}
+            <div className="px-5 py-3.5 bg-slate-50/90 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+              <div className="text-slate-500 font-medium">
+                Menampilkan <span className="font-bold text-slate-800">{startIndex + 1}</span> -{' '}
+                <span className="font-bold text-slate-800">{endIndex}</span> dari{' '}
+                <span className="font-bold text-slate-800">{totalItems}</span> transaksi
+                {totalPages > 1 && ` (Halaman ${activePage} dari ${totalPages})`}
               </div>
-            ))}
-          </div>
+
+              <div className="flex items-center space-x-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={activePage <= 1}
+                  className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed font-medium text-slate-700 transition shadow-2xs"
+                  title="Tampilkan 20 transaksi sebelumnya"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Sebelumnya</span>
+                </button>
+
+                {/* Numbered page indicator pills */}
+                <div className="flex items-center space-x-1 px-1">
+                  {Array.from({ length: totalPages }).map((_, idx) => {
+                    const pageNum = idx + 1;
+                    if (
+                      totalPages > 6 &&
+                      pageNum !== 1 &&
+                      pageNum !== totalPages &&
+                      Math.abs(pageNum - activePage) > 1
+                    ) {
+                      if (pageNum === 2 || pageNum === totalPages - 1) {
+                        return (
+                          <span key={pageNum} className="px-1 text-slate-400">
+                            ...
+                          </span>
+                        );
+                      }
+                      return null;
+                    }
+                    return (
+                      <button
+                        key={pageNum}
+                        type="button"
+                        onClick={() => setCurrentPage(pageNum)}
+                        className={`w-7 h-7 rounded-lg text-xs font-semibold transition ${
+                          pageNum === activePage
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {pageNum}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={activePage >= totalPages}
+                  className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed font-medium text-slate-700 transition shadow-2xs"
+                  title="Tampilkan 20 transaksi berikutnya"
+                >
+                  <span>Sesudahnya</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 
