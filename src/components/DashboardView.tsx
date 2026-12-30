@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Wallet,
   ArrowUpRight,
@@ -14,7 +14,12 @@ import {
   QrCode,
 } from 'lucide-react';
 import type { Payment, Expense, Resident, AppSettings, UserRole, ActiveTab, OtherIncome } from '../types';
-import { formatRupiah, formatPeriodMonth, getCurrentPeriodMonth, formatDateIndo } from '../lib/formatters';
+import {
+  formatRupiah,
+  formatPeriodMonth,
+  getCurrentPeriodMonth,
+  getAvailablePeriodMonths,
+} from '../lib/formatters';
 import { QrisModal } from './QrisModal';
 
 interface DashboardViewProps {
@@ -44,6 +49,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [isQrisModalOpen, setIsQrisModalOpen] = useState(false);
   const currentPeriod = getCurrentPeriodMonth();
+  const [complianceMonth, setComplianceMonth] = useState<string>(currentPeriod);
+
+  const normalizeHouse = (val: string) => (val || '').trim().toLowerCase();
+
+  // Available months for Kepatuhan Iuran selector (defaults to current month)
+  const complianceMonthOptions = useMemo(() => {
+    const monthSet = new Set<string>();
+    monthSet.add(currentPeriod);
+    getAvailablePeriodMonths(1, 0).forEach((m) => monthSet.add(m.value));
+    payments.forEach((p) => {
+      const pm = (p.periodMonth || '').trim();
+      if (pm) monthSet.add(pm);
+    });
+    return Array.from(monthSet)
+      .sort()
+      .reverse()
+      .map((val) => ({
+        value: val,
+        label: formatPeriodMonth(val),
+      }));
+  }, [payments, currentPeriod]);
 
   // Financial calculations
   const totalIuranAllTime = payments
@@ -56,9 +82,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalExpenseAllTime = expenses.reduce((acc, curr) => acc + curr.amount, 0);
   const currentBalance = totalIncomeAllTime - totalExpenseAllTime;
 
-  // Current month stats
+  // Occupied houses
+  const occupiedResidents = residents.filter((r) => r.occupancyStatus === 'dihuni');
+  const totalOccupiedHouses = occupiedResidents.length;
+
+  // Current month stats (bulan saat aplikasi diakses)
   const currentMonthPayments = payments.filter(
-    (p) => p.periodMonth === currentPeriod && p.status === 'lunas'
+    (p) => (p.periodMonth || '').trim() === currentPeriod && p.status === 'lunas'
   );
   const currentMonthIuran = currentMonthPayments.reduce((acc, curr) => acc + curr.amount, 0);
 
@@ -69,19 +99,49 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const currentMonthExpenses = expenses.filter((e) => e.date.startsWith(currentPeriod));
   const currentMonthExpense = currentMonthExpenses.reduce((acc, curr) => acc + curr.amount, 0);
 
-  // House payment rate for current month
-  const totalOccupiedHouses = residents.filter((r) => r.occupancyStatus === 'dihuni').length || 1;
-  const paidHouseIds = new Set(currentMonthPayments.map((p) => p.houseNumber));
-  const paidCount = paidHouseIds.size;
-  const paymentPercentage = Math.min(100, Math.round((paidCount / totalOccupiedHouses) * 100));
+  const paidHouseKeysCurrentMonth = new Set(
+    currentMonthPayments.map((p) => normalizeHouse(p.houseNumber))
+  );
+  const paidResidentIdsCurrentMonth = new Set(
+    currentMonthPayments.map((p) => p.residentId).filter(Boolean)
+  );
+  const paidCount = occupiedResidents.filter(
+    (r) =>
+      paidResidentIdsCurrentMonth.has(r.id) ||
+      paidHouseKeysCurrentMonth.has(normalizeHouse(r.houseNumber))
+  ).length;
+
+  // Kepatuhan Iuran calculation strictly for the selected month (defaults to current month)
+  const compliancePayments = payments.filter(
+    (p) => (p.periodMonth || '').trim() === complianceMonth && p.status === 'lunas'
+  );
+  const paidHouseKeysCompliance = new Set(
+    compliancePayments.map((p) => normalizeHouse(p.houseNumber))
+  );
+  const paidResidentIdsCompliance = new Set(
+    compliancePayments.map((p) => p.residentId).filter(Boolean)
+  );
+  const compliancePaidCount = occupiedResidents.filter(
+    (r) =>
+      paidResidentIdsCompliance.has(r.id) ||
+      paidHouseKeysCompliance.has(normalizeHouse(r.houseNumber))
+  ).length;
+  const paymentPercentage =
+    totalOccupiedHouses > 0
+      ? Math.min(100, Math.round((compliancePaidCount / totalOccupiedHouses) * 100))
+      : 0;
 
   // Recent 5 activities
   const recentPayments = [...payments]
     .sort((a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime())
     .slice(0, 5);
 
-  const unpaidResidents = residents
-    .filter((r) => r.occupancyStatus === 'dihuni' && !paidHouseIds.has(r.houseNumber))
+  const unpaidResidents = occupiedResidents
+    .filter(
+      (r) =>
+        !paidResidentIdsCurrentMonth.has(r.id) &&
+        !paidHouseKeysCurrentMonth.has(normalizeHouse(r.houseNumber))
+    )
     .slice(0, 6);
 
   // Split multiple announcements into separate items
@@ -192,27 +252,43 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Tingkat Partisipasi Warga */}
+        {/* Tingkat Partisipasi Warga (per bulan tertentu, default bulan ini) */}
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-500">Kepatuhan Iuran</p>
-              <div className="p-2 rounded-lg bg-purple-50 text-purple-600">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium text-slate-500">
+                Kepatuhan Iuran ({formatPeriodMonth(complianceMonth).split(' ')[0]})
+              </p>
+              <div className="p-2 rounded-lg bg-purple-50 text-purple-600 shrink-0">
                 <Users className="w-5 h-5" />
               </div>
             </div>
             <div className="flex items-baseline space-x-2 mt-1">
               <p className="text-2xl font-bold text-slate-900">{paymentPercentage}%</p>
               <span className="text-xs text-slate-500 font-medium">
-                ({paidCount}/{totalOccupiedHouses} Rumah)
+                ({compliancePaidCount}/{totalOccupiedHouses} Rumah)
               </span>
             </div>
           </div>
-          <div className="mt-3 w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-            <div
-              className="bg-indigo-600 h-1.5 rounded-full transition-all duration-500"
-              style={{ width: `${paymentPercentage}%` }}
-            />
+          <div className="mt-3 space-y-2">
+            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+              <div
+                className="bg-indigo-600 h-1.5 rounded-full transition-all duration-500"
+                style={{ width: `${paymentPercentage}%` }}
+              />
+            </div>
+            <select
+              aria-label="Pilih bulan kepatuhan iuran"
+              value={complianceMonth}
+              onChange={(e) => setComplianceMonth(e.target.value)}
+              className="w-full px-2.5 py-1 text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              {complianceMonthOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Periode: {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
       </div>
